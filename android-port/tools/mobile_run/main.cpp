@@ -177,7 +177,7 @@ bool android_setup(std::string& path) {
   std::error_code ec;
   for (std::string dir : {std::string("."), std::string(base ? base : "")}) {
     if (dir.empty()) continue;
-    for (const char* p : {"/dump/Update/eboot.bin", "/dump/Game/eboot.bin", "/dump/eboot.bin"})
+    for (const char* p : {"/update/eboot.bin", "/game/eboot.bin", "/dump/Update/eboot.bin", "/dump/Game/eboot.bin", "/dump/eboot.bin"})
       if (std::filesystem::exists(dir + p, ec)) return path = dir + p, true;
   }
   if (!base) base = internal;
@@ -266,7 +266,7 @@ int main(int argc, char** argv) {
   }
   if (!root.empty()) {
     dcp::net::set_user_dir(root);  // identity.ini (online account) lives there too
-    if (!save_given) save = root + "/saves";
+    if (!save_given) save = root + "/save";
 #ifdef OC_WINDOW
     app.input_ini = root + "/input.ini";
     app.cache_dir = root + "/cache";

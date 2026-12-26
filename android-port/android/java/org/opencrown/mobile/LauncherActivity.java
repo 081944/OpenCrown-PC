@@ -53,8 +53,10 @@ public class LauncherActivity extends Activity {
     static final String TITLE_ID = "PCSE00019";  // US; the room title online stays this one (cross-play)
     static final String TITLE_ID_ASIA = "PCSH00050";  // Asia (hle/region.h maps the hooks to its eboot)
     // One app for both: a US or an Asian dump in the same folder (user 2026-11-20; the separate Asia app is gone).
-    static final String FOLDER = "OpenCrown", APP = "OpenCrown Mobile";
+    static final String FOLDER = "Games/DragonsCrown", APP = "OpenCrown Mobile";
     static final String EXTRA_GAME_FAILED = "org.opencrown.mobile.GAME_FAILED";  // OpenCrownActivity: main() returned
+    static final String EXTRA_OPEN_MENU = "org.opencrown.mobile.OPEN_MENU";      // opened from in-game Back menu
+    static final String EXTRA_PAGE = "org.opencrown.mobile.PAGE";                // initial tab when opened from menu
 
     static final int GOLD = 0xffe2b15a, TEXT = 0xffe8dccb, DIM = 0xffa89a86, OK = 0xff8fc46a, BAD = 0xffd9785f;
     static final int PANEL = 0xd9171310, SIDEBAR = 0xd91c1712, SELECTED = 0xff6b4a1f, BG = 0xff120e0b;
@@ -71,15 +73,20 @@ public class LauncherActivity extends Activity {
     ImageView icon;
     FrameLayout frame;
     String lastFailure;        // why the last start failed (status bar), null = no failure
+    boolean autoStart;         // auto-launch straight into the game when dump is ready
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (resumeGame()) return;
+        boolean openMenu = getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_MENU, false);
+        boolean gameFailed = getIntent() != null && getIntent().getBooleanExtra(EXTRA_GAME_FAILED, false);
+        autoStart = !openMenu && !gameFailed;
+        if (!openMenu && resumeGame()) return;
+        if (openMenu) page = getIntent().getIntExtra(EXTRA_PAGE, 2);
         root = new File(Environment.getExternalStorageDirectory(), FOLDER);
         buildUi();
         startUpdates();
-        if (saved == null && getIntent().getBooleanExtra(EXTRA_GAME_FAILED, false)) showGameFailed();
+        if (saved == null && gameFailed) showGameFailed();
     }
 
     // --- failed start ----------------------------------------------------------------------------------------------
@@ -202,17 +209,17 @@ public class LauncherActivity extends Activity {
 
     // The folder layout + a README telling the user where the dump goes (created once access is granted).
     void prepareFolders() {
-        new File(root, "dump/Game").mkdirs();
-        new File(root, "dump/Update").mkdirs();
-        new File(root, "saves").mkdirs();
+        new File(root, "game").mkdirs();
+        new File(root, "update").mkdirs();
+        new File(root, "save").mkdirs();
         File readme = new File(root, "README.txt");
         if (readme.exists()) return;
         String text = APP + "\r\n\r\n"
                 + "Copy your own PS Vita dump of Dragon's Crown (" + dumpRegions() + ") here:\r\n"
-                + "  dump/Game/    the base game (eboot.bin, DRACRO.CPK, sce_module/, sce_sys/ ...)\r\n"
-                + "  dump/Update/  the 1.09 update (eboot.bin, DRACRO_PATCH.CPK, DRACRO_PATCH_US.CPK or _CK.CPK, sce_module/, sce_sys/ ...)\r\n"
-                + "or a pre-patched 1.09 copy (update already copied over the base game) in dump/Game/ alone.\r\n\r\n"
-                + "The dump must be decrypted. saves/ holds your save data, input.ini the controls, log.txt the\r\n"
+                + "  game/    the base game (eboot.bin, DRACRO.CPK, sce_module/, sce_sys/ ...)\r\n"
+                + "  update/  the 1.09 update (eboot.bin, DRACRO_PATCH.CPK, DRACRO_PATCH_US.CPK or _CK.CPK, sce_module/, sce_sys/ ...)\r\n"
+                + "or a pre-patched 1.09 copy (update already copied over the base game) in game/ alone.\r\n\r\n"
+                + "The dump must be decrypted. save/ holds your save data, input.ini the controls, log.txt the\r\n"
                 + "last run's log (attach it to bug reports).\r\n";
         try (FileOutputStream o = new FileOutputStream(readme)) {
             o.write(text.getBytes("UTF-8"));
@@ -240,6 +247,8 @@ public class LauncherActivity extends Activity {
     DumpCheck scan() {
         DumpCheck r = new DumpCheck();
         List<File> dirs = new ArrayList<>();
+        collect(new File(root, "game"), 0, dirs);
+        collect(new File(root, "update"), 0, dirs);
         collect(new File(root, "dump"), 0, dirs);
         Part merged = null;
         for (File d : dirs) {
@@ -273,7 +282,7 @@ public class LauncherActivity extends Activity {
         if (merged != null && (merged.problem == null || !pairOk)) {
             r.game = r.update = merged;
             r.merged = true;
-            describe(r, merged, "Pre-patched game", "dump/Game");
+            describe(r, merged, "Pre-patched game", "game/");
             return r;
         }
         if (r.game != null && r.game.problem == null) {
@@ -289,8 +298,8 @@ public class LauncherActivity extends Activity {
                 r.update.problem = "is " + r.update.title + " but the base game is " + r.game.title + ": both must be the same version";
             else if (!"01.09".equals(r.update.version)) r.update.problem = "is version " + r.update.version + "; update 1.09 is needed (install it on your Vita and dump it again)";
         }
-        describe(r, r.game, "Base game", "dump/Game");
-        describe(r, r.update, "Update 1.09", "dump/Update");
+        describe(r, r.game, "Base game", "game/");
+        describe(r, r.update, "Update 1.09", "update/");
         return r;
     }
 
@@ -570,6 +579,12 @@ public class LauncherActivity extends Activity {
         else pageReport();
         showUpdState();
         boolean ready = dump != null && dump.ready();
+        if (autoStart && access && migrating == null && ready && !OpenCrownActivity.gameRunning()) {
+            autoStart = false;
+            startGame();
+            return;
+        }
+        play.setText(OpenCrownActivity.gameRunning() ? "Resume" : "Play");
         play.setEnabled(ready);
         play.setTextColor(ready ? 0xff2a1a08 : 0xff6b5d4b);
         play.setBackground(box(ready ? 0xffc99545 : 0xff3a3026, dp(6)));
@@ -600,12 +615,12 @@ public class LauncherActivity extends Activity {
                 runOnUiThread(new Runnable() { public void run() { status.setText(migrating); } });
             } };
             boolean ok = true;
-            for (String part : new String[] {"Game", "Update"}) {
-                File src = new File(oldDump, part), dst = new File(root, "dump/" + part);
+            for (String[] pair : new String[][] {{"Game", "game"}, {"Update", "update"}}) {
+                File src = new File(oldDump, pair[0]), dst = new File(root, pair[1]);
                 String[] have = dst.list();
                 if (src.exists() && (have == null || have.length == 0)) ok &= copyTree(src, dst, pr);
             }
-            File saves = new File(root, "saves");
+            File saves = new File(root, "save");
             String[] haveSaves = saves.list();
             File oldSave = new File(oldData, "savedata0");
             if (oldSave.exists() && (haveSaves == null || haveSaves.length == 0)) ok &= copyTree(oldSave, saves, pr);
@@ -690,8 +705,8 @@ public class LauncherActivity extends Activity {
     void pageGame() {
         heading("Game");
         para("Copy your own decrypted PS Vita dump of Dragon's Crown (" + dumpRegions() + ") into\n"
-                + "Internal storage/" + FOLDER + "/dump/  -  the base game in Game/, the 1.09 update in Update/\n"
-                + "(or a pre-patched 1.09 copy in Game/ alone).");
+                + "Internal storage/" + FOLDER + "/  -  the base game in game/, the 1.09 update in update/\n"
+                + "(or a pre-patched 1.09 copy in game/ alone).");
         for (String[] l : dump.lines) checkLine(l[0], l[1]);
         checked = button("Check again", new View.OnClickListener() { public void onClick(View v) {
             lastCheck = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
@@ -757,11 +772,11 @@ public class LauncherActivity extends Activity {
     static final int IMPORT_SAVE = 10, EXPORT_SAVE = 11;
     String saveMessage;
 
-    File saveDir() { return new File(root, "saves"); }
+    File saveDir() { return new File(root, "save"); }
 
     void pageSaves() {
         heading("Save Folder");
-        para("Save folder (the game keeps SAVE0.DAT inside it): Internal storage/" + FOLDER + "/saves/");
+        para("Save folder (the game keeps SAVE0.DAT inside it): Internal storage/" + FOLDER + "/save/");
         File f = new File(saveDir(), "SAVE0.DAT");
         SaveFile s = SaveFile.inspect(f);
         if (s == null) checkLine("missing", "No save data yet (the game makes one when you start).");
@@ -770,7 +785,7 @@ public class LauncherActivity extends Activity {
                 + new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(f.lastModified())));
         para("");
         para("Import a save from OpenCrown on PC (Documents\\Dragons Crown Pro\\saves\\SAVEDATA00\\SAVE0.DAT) "
-                + "or from a PS Vita. Your current save is backed up to saves/backup/ first.");
+                + "or from a PS Vita. Your current save is backed up to save/backup/ first.");
         button("Import PC save...", new View.OnClickListener() {
             public void onClick(View v) {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -980,6 +995,11 @@ public class LauncherActivity extends Activity {
                 if (e.getAction() == android.view.KeyEvent.ACTION_UP) padCaptured(n);
                 return true;
             }
+        }
+        if (capturing == null && e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
+                && e.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK && OpenCrownActivity.gameRunning()) {
+            resumeGame();
+            return true;
         }
         return super.dispatchKeyEvent(e);
     }
@@ -1321,7 +1341,12 @@ public class LauncherActivity extends Activity {
     // --- patcher: builds OpenCrown/pro_music/DRACRO_PATCH.CPK from the Vita update's DRACRO_PATCH.CPK and the
     // player's own Pro DRACRO.CPK (OpenCrown/dump/Pro/), on a native worker thread (Patcher.java). The game gets it
     // as --pro-music while the "Orchestral soundtrack" toggle (launcher.ini pro_music) is on.
-    File proCpk() { return new File(root, "dump/Pro/DRACRO.CPK"); }
+    File proCpk() {
+        File p = new File(root, "pro/DRACRO.CPK");
+        if (p.isFile()) return p;
+        File legacy = new File(root, "dump/Pro/DRACRO.CPK");
+        return legacy.isFile() ? legacy : p;
+    }
     File proMusicDir() { return new File(root, "pro_music"); }
     File proMusicPatch() { return new File(proMusicDir(), "DRACRO_PATCH.CPK"); }
 
@@ -1393,7 +1418,7 @@ public class LauncherActivity extends Activity {
         if (haveProCpk) checkLine("ok", "Dragon's Crown Pro DRACRO.CPK found (" + gb(pro.length()) + ")");
         else {
             checkLine("missing", "Dragon's Crown Pro DRACRO.CPK not found");
-            para("Copy DRACRO.CPK from your Dragon's Crown Pro dump into Internal storage/" + FOLDER + "/dump/Pro/")
+            para("Copy DRACRO.CPK from your Dragon's Crown Pro dump into Internal storage/" + FOLDER + "/pro/")
                     .setTextColor(DIM);
         }
         File vita = vitaPatchCpk();
@@ -1451,7 +1476,7 @@ public class LauncherActivity extends Activity {
         olp.topMargin = dp(10);
         content.addView(orch, olp);
         para("The game's narration and sound effects stay as they are.").setTextColor(DIM);
-        para("Tip: once the patch is built, DRACRO.CPK in dump/Pro is no longer needed and can be deleted to free "
+        para("Tip: once the patch is built, DRACRO.CPK in pro/ is no longer needed and can be deleted to free "
                 + "space (about 5 GB).").setTextColor(DIM);
 
         handler.removeCallbacks(patchTick);
@@ -2556,6 +2581,8 @@ public class LauncherActivity extends Activity {
         }
         args.add("--root");
         args.add(root.getAbsolutePath());
+        args.add("--save");
+        args.add(saveDir().getAbsolutePath());
         String[] lobby = effectiveLobby();
         args.add("--lobby");
         args.add(lobby[0]);
